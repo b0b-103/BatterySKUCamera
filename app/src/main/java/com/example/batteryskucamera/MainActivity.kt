@@ -1,6 +1,7 @@
-package com.example.batteryskucamera // Keep your own package name
+package com.example.batteryskucamera
 
 import android.Manifest
+import android.app.DatePickerDialog
 import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
@@ -51,6 +52,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -61,12 +63,14 @@ import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import java.io.File
+import java.util.Calendar
+import java.util.Locale
 import java.util.concurrent.TimeUnit
 
 private const val PREFS_NAME = "battery_sku_prefs"
-private const val KEY_BATCHES = "batches"
+private const val KEY_DATE_FOLDERS = "date_folders"
 private const val KEY_SUBFOLDERS = "subfolders"
-private const val KEY_SELECTED_BATCH = "selected_batch"
+private const val KEY_SELECTED_DATE_FOLDER = "selected_date_folder"
 private const val KEY_SELECTED_SUBFOLDER = "selected_subfolder"
 private const val KEY_INBOUND_PREFIXES = "inbound_prefixes"
 private const val KEY_OUTBOUND_PREFIXES = "outbound_prefixes"
@@ -78,14 +82,13 @@ private const val OCR_BOX_HEIGHT_FRACTION = 0.14f
 
 private enum class FolderOcrTarget(val label: String) {
     SEARCH("Folder Search"),
-    BATCH("Batch Folder"),
     SUBFOLDER("Voltage / Subfolder")
 }
 
 private data class AppPrefsState(
-    val batches: List<String>,
+    val dateFolders: List<String>,
     val subfolders: List<String>,
-    val selectedBatch: String,
+    val selectedDateFolder: String,
     val selectedSubfolder: String,
     val inboundPrefixes: List<String>,
     val outboundPrefixes: List<String>,
@@ -145,20 +148,20 @@ fun BatterySkuCameraScreen() {
 
     // Persisted folder & prefix state
     val initialPrefs = remember { loadAppState(context) }
-    var batches by remember { mutableStateOf(initialPrefs.batches) }
+    var dateFolders by remember { mutableStateOf(initialPrefs.dateFolders) }
     var subfolders by remember { mutableStateOf(initialPrefs.subfolders) }
-    var selectedBatch by remember { mutableStateOf(initialPrefs.selectedBatch) }
+    var selectedDateFolder by remember { mutableStateOf(initialPrefs.selectedDateFolder) }
     var selectedSubfolder by remember { mutableStateOf(initialPrefs.selectedSubfolder) }
     var inboundPrefixes by remember { mutableStateOf(initialPrefs.inboundPrefixes) }
     var outboundPrefixes by remember { mutableStateOf(initialPrefs.outboundPrefixes) }
     var selectedPrefix by remember { mutableStateOf(initialPrefs.selectedPrefix) }
 
     LaunchedEffect(
-        batches, subfolders, selectedBatch, selectedSubfolder,
+        dateFolders, subfolders, selectedDateFolder, selectedSubfolder,
         inboundPrefixes, outboundPrefixes, selectedPrefix
     ) {
         saveAppState(
-            context, batches, subfolders, selectedBatch, selectedSubfolder,
+            context, dateFolders, subfolders, selectedDateFolder, selectedSubfolder,
             inboundPrefixes, outboundPrefixes, selectedPrefix
         )
     }
@@ -173,7 +176,6 @@ fun BatterySkuCameraScreen() {
     // Folder dialog inputs & OCR state (hoisted so values survive closing/reopening for OCR)
     var folderOcrTarget by remember { mutableStateOf<FolderOcrTarget?>(null) }
     var folderSearchQuery by remember { mutableStateOf("") }
-    var newBatchInput by remember { mutableStateOf("") }
     var newSubfolderInput by remember { mutableStateOf("") }
 
     // CameraX & settings state
@@ -254,29 +256,41 @@ fun BatterySkuCameraScreen() {
             )
         }
 
-        // 3. Top Overlay: Top Bar + Prefix Rows
+        // 3. Top Overlay: Top Bar + Voltage Row + Prefix Rows
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .align(Alignment.TopCenter)
                 .background(Color.Black.copy(alpha = 0.72f))
                 .statusBarsPadding()
-                .padding(horizontal = 8.dp, vertical = 6.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
+                .padding(horizontal = 8.dp, vertical = 4.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
-            // Top Bar: [Folder Button] [SKU Folder Name] [OCR Button]
+            // Top Bar: [Date Folder Button] [SKU Folder Name] [OCR Button]
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 FilledTonalButton(
                     onClick = { showFolderDialog = true },
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                    modifier = Modifier.height(44.dp)
                 ) {
                     Column(horizontalAlignment = Alignment.Start) {
-                        Text(selectedBatch, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(selectedSubfolder, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            text = selectedDateFolder,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = selectedSubfolder,
+                            fontSize = 10.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
 
@@ -285,11 +299,15 @@ fun BatterySkuCameraScreen() {
                     onValueChange = { skuFolderName = it },
                     modifier = Modifier.weight(1f),
                     singleLine = true,
-                    placeholder = { Text("SKU Folder Name", color = Color.LightGray, fontSize = 13.sp) },
+                    textStyle = TextStyle(fontSize = 12.sp),
+                    placeholder = { Text("SKU Folder", color = Color.LightGray, fontSize = 12.sp) },
                     trailingIcon = {
                         if (skuFolderName.isNotEmpty()) {
-                            IconButton(onClick = { skuFolderName = "" }) {
-                                Text("✕", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                            IconButton(
+                                onClick = { skuFolderName = "" },
+                                modifier = Modifier.size(28.dp)
+                            ) {
+                                Text("✕", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                             }
                         }
                     },
@@ -314,25 +332,34 @@ fun BatterySkuCameraScreen() {
                             onError = { msg -> Toast.makeText(context, msg, Toast.LENGTH_SHORT).show() }
                         )
                     },
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp)
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                    modifier = Modifier.height(44.dp)
                 ) {
-                    Text("OCR")
+                    Text("OCR", fontSize = 12.sp)
                 }
             }
 
+            // Voltage / Subfolder Row directly on Camera Screen
+            SelectableChipRow(
+                label = "Volt:",
+                items = subfolders,
+                selectedItem = selectedSubfolder,
+                onSelect = { selectedSubfolder = it }
+            )
+
             // Row 1: Inbound Prefixes
-            PrefixRow(
+            SelectableChipRow(
                 label = "In:",
-                prefixes = inboundPrefixes,
-                selectedPrefix = selectedPrefix,
+                items = inboundPrefixes,
+                selectedItem = selectedPrefix,
                 onSelect = { selectedPrefix = it }
             )
 
             // Row 2: Outbound Prefixes + Edit button at the end
-            PrefixRow(
+            SelectableChipRow(
                 label = "Out:",
-                prefixes = outboundPrefixes,
-                selectedPrefix = selectedPrefix,
+                items = outboundPrefixes,
+                selectedItem = selectedPrefix,
                 onSelect = { selectedPrefix = it },
                 onEditClick = { showPrefixDialog = true }
             )
@@ -364,7 +391,6 @@ fun BatterySkuCameraScreen() {
                                 val clean = sanitizeFolderName(scanned)
                                 when (activeTarget) {
                                     FolderOcrTarget.SEARCH -> folderSearchQuery = clean
-                                    FolderOcrTarget.BATCH -> newBatchInput = clean
                                     FolderOcrTarget.SUBFOLDER -> newSubfolderInput = clean
                                 }
                                 folderOcrTarget = null
@@ -402,7 +428,7 @@ fun BatterySkuCameraScreen() {
                             takePhoto(
                                 context = context,
                                 imageCapture = imageCapture,
-                                batch = selectedBatch,
+                                dateFolder = selectedDateFolder,
                                 subfolder = selectedSubfolder,
                                 skuFolder = skuFolderName,
                                 prefix = selectedPrefix,
@@ -434,30 +460,35 @@ fun BatterySkuCameraScreen() {
         }
     }
 
-    // Dialog 1: Folder Manager with Full BatterySKUs Search & OCR
+    // Dialog 1: Folder Manager with Date Picker, Search, and Subfolder Creator
     if (showFolderDialog) {
         val existingDiskFolders = remember(showFolderDialog) {
             loadExistingBatterySkuFolders(context)
         }
         FolderManagerDialog(
-            batches = batches,
+            dateFolders = dateFolders,
             subfolders = subfolders,
             existingDiskFolders = existingDiskFolders,
-            selectedBatch = selectedBatch,
+            selectedDateFolder = selectedDateFolder,
             selectedSubfolder = selectedSubfolder,
             skuFolderName = skuFolderName,
             searchQuery = folderSearchQuery,
-            newBatchInput = newBatchInput,
             newSubfolderInput = newSubfolderInput,
             onSearchQueryChange = { folderSearchQuery = it },
-            onNewBatchInputChange = { newBatchInput = it },
             onNewSubfolderInputChange = { newSubfolderInput = it },
-            onSelectBatch = { selectedBatch = it },
-            onSelectSubfolder = { selectedSubfolder = it },
-            onSelectFullPath = { batch, subfolder, sku ->
-                if (batch.isNotEmpty()) {
-                    if (batch !in batches) batches = batches + batch
-                    selectedBatch = batch
+            onSelectDateFolder = { selectedDateFolder = it },
+            onAddDateFolder = { year, monthZeroBased, day ->
+                val nextN = getNextFolderNumber(dateFolders)
+                val folderName = formatDateFolder(nextN, year, monthZeroBased, day)
+                if (folderName !in dateFolders) {
+                    dateFolders = dateFolders + folderName
+                }
+                selectedDateFolder = folderName
+            },
+            onSelectFullPath = { dateFolder, subfolder, sku ->
+                if (dateFolder.isNotEmpty()) {
+                    if (dateFolder !in dateFolders) dateFolders = dateFolders + dateFolder
+                    selectedDateFolder = dateFolder
                 }
                 if (!subfolder.isNullOrEmpty()) {
                     if (subfolder !in subfolders) subfolders = subfolders + subfolder
@@ -465,14 +496,6 @@ fun BatterySkuCameraScreen() {
                 }
                 if (!sku.isNullOrEmpty()) {
                     skuFolderName = sku
-                }
-            },
-            onAddBatch = { name ->
-                val clean = sanitizeFolderName(name)
-                if (clean.isNotEmpty()) {
-                    if (clean !in batches) batches = batches + clean
-                    selectedBatch = clean
-                    newBatchInput = ""
                 }
             },
             onAddSubfolder = { name ->
@@ -572,10 +595,10 @@ fun BatterySkuCameraScreen() {
 }
 
 @Composable
-private fun PrefixRow(
+private fun SelectableChipRow(
     label: String,
-    prefixes: List<String>,
-    selectedPrefix: String,
+    items: List<String>,
+    selectedItem: String,
     onSelect: (String) -> Unit,
     onEditClick: (() -> Unit)? = null
 ) {
@@ -590,12 +613,13 @@ private fun PrefixRow(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            items(prefixes) { prefix ->
-                val isSelected = prefix == selectedPrefix
+            items(items) { item ->
+                val isSelected = item == selectedItem
                 FilterChip(
                     selected = isSelected,
-                    onClick = { onSelect(prefix) },
-                    label = { Text(prefix, fontSize = 11.sp) },
+                    onClick = { onSelect(item) },
+                    modifier = Modifier.height(30.dp),
+                    label = { Text(item, fontSize = 11.sp) },
                     colors = FilterChipDefaults.filterChipColors(
                         labelColor = Color.White,
                         selectedContainerColor = MaterialTheme.colorScheme.primary,
@@ -607,8 +631,8 @@ private fun PrefixRow(
                 item {
                     OutlinedButton(
                         onClick = onEditClick,
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
-                        modifier = Modifier.height(32.dp)
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                        modifier = Modifier.height(30.dp)
                     ) {
                         Text("+ / Edit", fontSize = 11.sp, color = Color.White)
                     }
@@ -647,33 +671,33 @@ private fun CameraShutterIcon(modifier: Modifier = Modifier, tint: Color = Color
 
 @Composable
 private fun FolderManagerDialog(
-    batches: List<String>,
+    dateFolders: List<String>,
     subfolders: List<String>,
     existingDiskFolders: List<String>,
-    selectedBatch: String,
+    selectedDateFolder: String,
     selectedSubfolder: String,
     skuFolderName: String,
     searchQuery: String,
-    newBatchInput: String,
     newSubfolderInput: String,
     onSearchQueryChange: (String) -> Unit,
-    onNewBatchInputChange: (String) -> Unit,
     onNewSubfolderInputChange: (String) -> Unit,
-    onSelectBatch: (String) -> Unit,
-    onSelectSubfolder: (String) -> Unit,
-    onSelectFullPath: (batch: String, subfolder: String?, sku: String?) -> Unit,
-    onAddBatch: (String) -> Unit,
+    onSelectDateFolder: (String) -> Unit,
+    onAddDateFolder: (year: Int, monthZeroBased: Int, day: Int) -> Unit,
+    onSelectFullPath: (dateFolder: String, subfolder: String?, sku: String?) -> Unit,
     onAddSubfolder: (String) -> Unit,
     onRequestOcr: (FolderOcrTarget) -> Unit,
     onDismiss: () -> Unit
 ) {
-    // Merge all folders found in Pictures/BatterySKUs/ with configured Batch/Voltage combos
-    val allSearchablePaths = remember(batches, subfolders, existingDiskFolders) {
+    val context = LocalContext.current
+    val nextFolderNum = remember(dateFolders) { getNextFolderNumber(dateFolders) }
+
+    // Merge all folders found in Pictures/BatterySKUs/ with configured Date/Voltage combos
+    val allSearchablePaths = remember(dateFolders, subfolders, existingDiskFolders) {
         val combined = linkedSetOf<String>()
         combined.addAll(existingDiskFolders)
-        batches.forEach { b ->
+        dateFolders.forEach { d ->
             subfolders.forEach { s ->
-                combined.add("$b/$s")
+                combined.add("$d/$s")
             }
         }
         combined.sorted()
@@ -692,7 +716,7 @@ private fun FolderManagerDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    text = "Pictures/BatterySKUs/$selectedBatch/$selectedSubfolder/${sanitizeFolderName(skuFolderName)}",
+                    text = "Pictures/BatterySKUs/$selectedDateFolder/$selectedSubfolder/${sanitizeFolderName(skuFolderName)}",
                     style = MaterialTheme.typography.bodySmall,
                     fontWeight = FontWeight.SemiBold
                 )
@@ -708,7 +732,8 @@ private fun FolderManagerDialog(
                         onValueChange = onSearchQueryChange,
                         modifier = Modifier.weight(1f),
                         singleLine = true,
-                        placeholder = { Text("Search BatterySKUs folders...") },
+                        textStyle = TextStyle(fontSize = 13.sp),
+                        placeholder = { Text("Search BatterySKUs folders...", fontSize = 13.sp) },
                         trailingIcon = {
                             if (searchQuery.isNotEmpty()) {
                                 IconButton(onClick = { onSearchQueryChange("") }) {
@@ -732,7 +757,7 @@ private fun FolderManagerDialog(
                         LazyColumn(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .heightIn(max = 160.dp),
+                                .heightIn(max = 150.dp),
                             verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             items(matchingPaths) { path ->
@@ -743,10 +768,10 @@ private fun FolderManagerDialog(
                                         .fillMaxWidth()
                                         .clickable {
                                             val parts = path.split("/")
-                                            val batch = parts.getOrNull(0).orEmpty()
+                                            val dateFolder = parts.getOrNull(0).orEmpty()
                                             val sub = parts.getOrNull(1)
                                             val sku = if (parts.size >= 3) parts.drop(2).joinToString("/") else null
-                                            onSelectFullPath(batch, sub, sku)
+                                            onSelectFullPath(dateFolder, sub, sku)
                                             onSearchQueryChange("")
                                         }
                                 ) {
@@ -762,51 +787,39 @@ private fun FolderManagerDialog(
                     HorizontalDivider()
                 }
 
-                // Batch Section
-                Text("Batch Folder", style = MaterialTheme.typography.labelLarge)
+                // Date Folder Section (replaces Batch 1, Batch 2...)
+                Text("Date Folder (N_MM-DD-YYYY)", style = MaterialTheme.typography.labelLarge)
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    items(batches) { batch ->
+                    items(dateFolders) { folder ->
                         FilterChip(
-                            selected = batch == selectedBatch,
-                            onClick = { onSelectBatch(batch) },
-                            label = { Text(batch) }
+                            selected = folder == selectedDateFolder,
+                            onClick = { onSelectDateFolder(folder) },
+                            label = { Text(folder, fontSize = 12.sp) }
                         )
                     }
                 }
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                Button(
+                    onClick = {
+                        val cal = Calendar.getInstance()
+                        DatePickerDialog(
+                            context,
+                            { _, year, month, dayOfMonth ->
+                                onAddDateFolder(year, month, dayOfMonth)
+                            },
+                            cal.get(Calendar.YEAR),
+                            cal.get(Calendar.MONTH),
+                            cal.get(Calendar.DAY_OF_MONTH)
+                        ).show()
+                    },
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    OutlinedTextField(
-                        value = newBatchInput,
-                        onValueChange = onNewBatchInputChange,
-                        modifier = Modifier.weight(1f),
-                        singleLine = true,
-                        placeholder = { Text("New batch") }
-                    )
-                    Button(
-                        onClick = { onRequestOcr(FolderOcrTarget.BATCH) },
-                        contentPadding = PaddingValues(horizontal = 8.dp)
-                    ) { Text("OCR") }
-                    Button(
-                        onClick = { onAddBatch(newBatchInput) },
-                        contentPadding = PaddingValues(horizontal = 10.dp)
-                    ) { Text("+") }
+                    Text("+ Add Date Folder (#$nextFolderNum)")
                 }
 
                 HorizontalDivider()
 
-                // Subfolder Section
-                Text("Voltage / Subfolder", style = MaterialTheme.typography.labelLarge)
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    items(subfolders) { sub ->
-                        FilterChip(
-                            selected = sub == selectedSubfolder,
-                            onClick = { onSelectSubfolder(sub) },
-                            label = { Text(sub) }
-                        )
-                    }
-                }
+                // Optional: Add custom Voltage / Subfolder (selection is now on the main camera screen)
+                Text("Add Custom Voltage / Subfolder", style = MaterialTheme.typography.labelLarge)
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -816,7 +829,8 @@ private fun FolderManagerDialog(
                         onValueChange = onNewSubfolderInputChange,
                         modifier = Modifier.weight(1f),
                         singleLine = true,
-                        placeholder = { Text("New subfolder") }
+                        textStyle = TextStyle(fontSize = 13.sp),
+                        placeholder = { Text("New voltage folder", fontSize = 13.sp) }
                     )
                     Button(
                         onClick = { onRequestOcr(FolderOcrTarget.SUBFOLDER) },
@@ -1042,6 +1056,26 @@ private fun RecentPhotosDialog(
     )
 }
 
+private fun formatDateFolder(number: Int, year: Int, monthZeroBased: Int, day: Int): String =
+    String.format(Locale.US, "%d_%02d-%02d-%04d", number, monthZeroBased + 1, day, year)
+
+private fun defaultDateFolder(): String {
+    val cal = Calendar.getInstance()
+    return formatDateFolder(
+        number = 1,
+        year = cal.get(Calendar.YEAR),
+        monthZeroBased = cal.get(Calendar.MONTH),
+        day = cal.get(Calendar.DAY_OF_MONTH)
+    )
+}
+
+private fun getNextFolderNumber(existingFolders: List<String>): Int {
+    val maxNum = existingFolders.mapNotNull { name ->
+        name.substringBefore("_").toIntOrNull()
+    }.maxOrNull() ?: 0
+    return maxNum + 1
+}
+
 private fun loadExistingBatterySkuFolders(context: Context): List<String> {
     val found = linkedSetOf<String>()
     val rootPrefix = "Pictures/BatterySKUs/"
@@ -1140,7 +1174,7 @@ private fun loadScaledBitmap(context: Context, uri: Uri): Bitmap? {
 
 private fun loadAppState(context: Context): AppPrefsState {
     val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-    val defaultBatches = listOf("Batch 1", "Batch 2")
+    val defaultDates = listOf(defaultDateFolder())
     val defaultSubfolders = listOf("12 V", "12+ V", "24 V")
     val defaultInbound = listOf("1Ohms-cVolts", "2Cells", "3BMSIn")
     val defaultOutbound = listOf("4OhmsOut", "5Terminal", "6BMS_Out", "7NewSKU", "8Box")
@@ -1152,24 +1186,24 @@ private fun loadAppState(context: Context): AppPrefsState {
             ?.ifEmpty { fallback }
             ?: fallback
 
-    val batches = loadList(KEY_BATCHES, defaultBatches)
+    val dateFolders = loadList(KEY_DATE_FOLDERS, defaultDates)
     val subfolders = loadList(KEY_SUBFOLDERS, defaultSubfolders)
     val inbound = loadList(KEY_INBOUND_PREFIXES, defaultInbound)
     val outbound = loadList(KEY_OUTBOUND_PREFIXES, defaultOutbound)
     val allPrefixes = inbound + outbound
 
-    val selectedBatch = prefs.getString(KEY_SELECTED_BATCH, null)?.takeIf { it in batches } ?: batches.first()
+    val selectedDateFolder = prefs.getString(KEY_SELECTED_DATE_FOLDER, null)?.takeIf { it in dateFolders } ?: dateFolders.first()
     val selectedSubfolder = prefs.getString(KEY_SELECTED_SUBFOLDER, null)?.takeIf { it in subfolders } ?: subfolders.first()
     val selectedPrefix = prefs.getString(KEY_SELECTED_PREFIX, null)?.takeIf { it in allPrefixes } ?: allPrefixes.first()
 
-    return AppPrefsState(batches, subfolders, selectedBatch, selectedSubfolder, inbound, outbound, selectedPrefix)
+    return AppPrefsState(dateFolders, subfolders, selectedDateFolder, selectedSubfolder, inbound, outbound, selectedPrefix)
 }
 
 private fun saveAppState(
     context: Context,
-    batches: List<String>,
+    dateFolders: List<String>,
     subfolders: List<String>,
-    selectedBatch: String,
+    selectedDateFolder: String,
     selectedSubfolder: String,
     inboundPrefixes: List<String>,
     outboundPrefixes: List<String>,
@@ -1177,9 +1211,9 @@ private fun saveAppState(
 ) {
     context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         .edit()
-        .putString(KEY_BATCHES, batches.joinToString(LIST_DELIMITER))
+        .putString(KEY_DATE_FOLDERS, dateFolders.joinToString(LIST_DELIMITER))
         .putString(KEY_SUBFOLDERS, subfolders.joinToString(LIST_DELIMITER))
-        .putString(KEY_SELECTED_BATCH, selectedBatch)
+        .putString(KEY_SELECTED_DATE_FOLDER, selectedDateFolder)
         .putString(KEY_SELECTED_SUBFOLDER, selectedSubfolder)
         .putString(KEY_INBOUND_PREFIXES, inboundPrefixes.joinToString(LIST_DELIMITER))
         .putString(KEY_OUTBOUND_PREFIXES, outboundPrefixes.joinToString(LIST_DELIMITER))
@@ -1198,7 +1232,7 @@ private fun cropToTargetBox(source: Bitmap): Bitmap {
 private fun takePhoto(
     context: Context,
     imageCapture: ImageCapture,
-    batch: String,
+    dateFolder: String,
     subfolder: String,
     skuFolder: String,
     prefix: String,
@@ -1207,7 +1241,7 @@ private fun takePhoto(
     val safeSku = sanitizeFolderName(skuFolder).ifEmpty { "SKU_${System.currentTimeMillis()}" }
     val safePrefix = sanitizeFileName(prefix)
     val imageName = if (safePrefix.isNotEmpty()) "${safePrefix}_${safeSku}" else safeSku
-    val relativePath = "Pictures/BatterySKUs/$batch/$subfolder/$safeSku"
+    val relativePath = "Pictures/BatterySKUs/$dateFolder/$subfolder/$safeSku"
 
     val contentValues = ContentValues().apply {
         put(MediaStore.MediaColumns.DISPLAY_NAME, imageName)
